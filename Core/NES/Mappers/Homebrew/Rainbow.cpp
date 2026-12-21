@@ -74,6 +74,7 @@ void Rainbow::Reset(bool softReset)
 	WriteRegister(0x4242, 0x06);
 	WriteRegister(0x4152, 0x00);
 	WriteRegister(0x4153, 0x87);
+	WriteRegister(0x4157, 0x00);
 	WriteRegister(0x415A, 0x00);
 	WriteRegister(0x416B, 0x00);
 	WriteRegister(0x4190, 0x00);
@@ -277,7 +278,11 @@ void Rainbow::ProcessCpuClock()
 {
 	BaseProcessCpuClock();
 
-	_jitterCounter++;
+	if(_slIrqPending) {
+		_jitterCounter++;
+	} else {
+		_jitterCounter = 0;
+	}
 	_parityCounter = !_parityCounter;
 
 	_audio->Clock();
@@ -469,9 +474,6 @@ void Rainbow::UpdateIrqStatus()
 {
 	bool active = (_cpuIrqEnabled && _cpuIrqPending) || (_slIrqEnabled && _slIrqPending);
 	if(active) {
-		if(!_console->GetCpu()->HasIrqSource(IRQSource::External)) {
-			_jitterCounter = 0;
-		}
 		_console->GetCpu()->SetIrqSource(IRQSource::External);
 	} else {
 		_console->GetCpu()->ClearIrqSource(IRQSource::External);
@@ -512,7 +514,8 @@ void Rainbow::DetectScanlineStart(uint16_t addr)
 			_ntReadCounter++;
 
 			if(_ntReadCounter >= 2) {
-				//After 3 identical NT reads, trigger IRQ when the following attribute byte is read
+				//The third consecutive read from the same NT address starts the scanline
+				//and counts as PPU read 1 for scanline IRQ timing
 				if(!_inFrame) {
 					_inFrame = true;
 					_scanlineCounter = 0;
@@ -523,7 +526,7 @@ void Rainbow::DetectScanlineStart(uint16_t addr)
 				ProcessSpriteEval();
 
 				_ntFetchCounter = 0;
-				_ppuReadCounter = 0;
+				_ppuReadCounter = 1;
 				_ntReadCounter = 0;
 				_inHBlank = false;
 			}
@@ -541,15 +544,7 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 		case 0x4100: return _highMode | (_lowMode << 7);
 		case 0x4120: return _chrMode | ((uint8_t)_windowEnabled << 4) | ((uint8_t)_spriteExtMode << 5) | (_chrSource << 6);
 
-		case 0x412A:
-		case 0x412B:
-		case 0x412C:
-		case 0x412D:
-			return _ntControl[addr - 0x412A].ToByte();
-
-		case 0x412F: return _windowControl.ToByte();
-
-		case 0x4150: return (uint8_t)_scanlineCounter;
+		case 0x4150: return _inFrame ? (uint8_t)_scanlineCounter : 0xFF;
 
 		case 0x4151:
 			_slIrqPending = false;
@@ -561,7 +556,8 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 		case 0x4154: return _jitterCounter;
 		case 0x4157: return ((uint8_t)_parityCounter << 7);
 
-		case 0x415F: {
+		case 0x415F:
+		{
 			uint8_t value = _mapperRam[_fpgaRamAddr];
 			_fpgaRamAddr = (_fpgaRamAddr + _fpgaRamInc) & 0x1FFF;
 			return value;
@@ -569,10 +565,10 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 
 		case 0x4160: return MAPPER_VERSION;
 		case 0x4161:
-			return (
+			return
 				(uint8_t)_wifiIrqPending |
-				((uint8_t)_cpuIrqPending << 6) |
-				((uint8_t)_slIrqPending << 7));
+				(uint8_t(_cpuIrqEnabled && _cpuIrqPending) << 6) |
+				(uint8_t(_slIrqEnabled && _slIrqPending) << 7);
 
 		case 0x4280: GenerateOamSlowUpdate(); break;
 		case 0x4282: GenerateExtUpdate(); break;
@@ -663,7 +659,10 @@ void Rainbow::WriteRegister(uint16_t addr, uint8_t value)
 			break;
 
 		case 0x4150: _slIrqScanline = value; break;
-		case 0x4151: _slIrqEnabled = true; break;
+		case 0x4151:
+			_slIrqEnabled = true;
+			UpdateIrqStatus();
+			break;
 
 		case 0x4152:
 			_slIrqEnabled = false;

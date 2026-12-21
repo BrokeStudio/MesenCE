@@ -798,16 +798,16 @@ vector<MapperStateEntry> Rainbow::GetMapperStateEntries()
 		case 2: source = "PRG-RAM"; break;
 		case 3: source = "FPGA RAM"; break;
 	}
-	entries.push_back(MapperStateEntry("$4116.6-7", "PRG-RAM Bank 0 Source", source));
+	entries.push_back(MapperStateEntry("$4106.6-7", "PRG-RAM Bank 0 Source", source));
 
 	entries.push_back(MapperStateEntry("$4107/17", "PRG-RAM Bank 1", _lowBanks[1], MapperStateValueType::Number16));
-	switch((_lowBanks[0] & 0xC000) >> 14) {
+	switch((_lowBanks[1] & 0xC000) >> 14) {
 		case 0:
 		case 1: source = "PRG-ROM"; break;
 		case 2: source = "PRG-RAM"; break;
 		case 3: source = "FPGA RAM"; break;
 	}
-	entries.push_back(MapperStateEntry("$4117.6-7", "PRG-RAM Bank 1 Source", source));
+	entries.push_back(MapperStateEntry("$4107.6-7", "PRG-RAM Bank 1 Source", source));
 
 	for(int i = 0; i < 8; i++) {
 		entries.push_back(MapperStateEntry(
@@ -817,7 +817,7 @@ vector<MapperStateEntry> Rainbow::GetMapperStateEntries()
 			MapperStateValueType::Number16));
 
 		entries.push_back(MapperStateEntry(
-			HexUtilities::ToHex(0x4118 + i) + ".7",
+			HexUtilities::ToHex(0x4108 + i) + ".7",
 			"ROM Bank " + std::to_string(i) + " Source",
 			(string)((_highBanks[i] & 0x8000) ? "RAM" : "ROM")));
 	}
@@ -914,7 +914,7 @@ vector<MapperStateEntry> Rainbow::GetMapperStateEntries()
 	entries.push_back(MapperStateEntry("$4172", "Start Scanline", _windowY1, MapperStateValueType::Number8));
 	entries.push_back(MapperStateEntry("$4173", "End Scanline", _windowY2, MapperStateValueType::Number8));
 	entries.push_back(MapperStateEntry("$4174.0-4", "Scroll X", _windowScrollX, MapperStateValueType::Number8));
-	entries.push_back(MapperStateEntry("$4175", "Scroll Y", _windowScrollX, MapperStateValueType::Number8));
+	entries.push_back(MapperStateEntry("$4175", "Scroll Y", _windowScrollY, MapperStateValueType::Number8));
 
 	entries.push_back(MapperStateEntry("", "Wi-Fi"));
 	entries.push_back(MapperStateEntry("$4190.0", "ESP Enabled", _espEnabled));

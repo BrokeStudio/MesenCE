@@ -309,15 +309,15 @@ void Rainbow::UpdateInWindowFlag()
 	bool xMatch;
 
 	uint8_t scanline = _ntFetchCounter >= 49 ? _scanlineCounter + 1 : _scanlineCounter;
-	if(_windowY1 >= _windowY2) {
-		yMatch = scanline <= _windowY2 || scanline > _windowY1;
+	if(_windowY1 > _windowY2) {
+		yMatch = scanline <= _windowY2 || scanline >= _windowY1;
 	} else {
 		yMatch = scanline >= _windowY1 && scanline <= _windowY2;
 	}
 
-	uint8_t column = (_ntFetchCounter + 1) % 50;
-	if(_windowX1 >= _windowX2) {
-		xMatch = column <= _windowX2 || column > _windowX1;
+	uint8_t column = ((_ntFetchCounter + 1) % 50) & 0x1F;
+	if(_windowX1 > _windowX2) {
+		xMatch = column <= _windowX2 || column >= _windowX1;
 	} else {
 		xMatch = column >= _windowX1 && column <= _windowX2;
 	}
@@ -460,7 +460,7 @@ uint8_t Rainbow::ReadChr(uint32_t fetchAddr, uint16_t ppuAddr)
 		default:
 		case 0: return _chrRomSize ? _chrRom[fetchAddr & (_chrRomSize - 1)] : 0;
 		case 1: return _chrRamSize ? _chrRam[fetchAddr & (_chrRamSize - 1)] : 0;
-		case 2: return _mapperRam[fetchAddr & 0x1FFF];
+		case 2: return _mapperRam[fetchAddr & 0x0FFF];
 		case 3: return GetNametable((ppuAddr & 0x400) >> 10)[ppuAddr & 0x3FF];
 	}
 }
@@ -641,6 +641,7 @@ void Rainbow::WriteRegister(uint16_t addr, uint8_t value)
 
 		case 0x4120:
 			_chrMode = value & 0x07;
+			if(_chrMode > 4) _chrMode = 4;
 			_windowEnabled = value & 0x10;
 			_spriteExtMode = value & 0x20;
 			_chrSource = (value & 0xC0) >> 6;
@@ -651,14 +652,14 @@ void Rainbow::WriteRegister(uint16_t addr, uint8_t value)
 
 		case 0x4124: _fillModeTileIndex = value; break;
 		case 0x4125: _fillModeAttrIndex = value & 0x03; break;
-		case 0x412E: _windowBank = value; break;
+		case 0x412E: _windowBank = value & 0x03; break;
 
 		case 0x412F:
-			_windowControl.BgExtMode = value & 0x01;
-			_windowControl.AttrExtMode = value & 0x02;
+			_windowControl.AttrExtMode = value & 0x01;
+			_windowControl.BgExtMode = value & 0x02;
 			_windowControl.FpgaRamSrc = (value & 0x0C) >> 2;
 			_windowControl.FillMode = value & 0x20;
-			_windowControl.Source = (value & 0xC0) >> 6; //todo this is writeable/readable but ignored?
+			_windowControl.Source = 0b10; // Forced to FPGA-RAM
 			break;
 
 		case 0x4150: _slIrqScanline = value; break;
@@ -717,7 +718,10 @@ void Rainbow::WriteRegister(uint16_t addr, uint8_t value)
 		case 0x4172: _windowY1 = value; break;
 		case 0x4173: _windowY2 = value; break;
 		case 0x4174: _windowScrollX = value & 0x1F; break;
-		case 0x4175: _windowScrollY = value; break;
+		case 0x4175:
+			if(value < 240) _windowScrollY = value;
+			else _windowScrollY = 239;
+			break;
 
 		case 0x4190:
 			_espEnabled = value & 0x01;
@@ -960,7 +964,7 @@ uint8_t Rainbow::DebugReadChr(ExtModeConfig& cfg, uint32_t addr)
 		default:
 		case 0: return _chrRomSize ? _chrRom[addr & (_chrRomSize - 1)] : 0;
 		case 1: return _chrRamSize ? _chrRam[addr & (_chrRamSize - 1)] : 0;
-		case 2: return cfg.ExtRam[addr & 0x1FFF];
+		case 2: return cfg.ExtRam[addr & 0x0FFF];
 		case 3: return GetNametable((addr & 0x400) >> 10)[addr & 0x3FF];
 	}
 }

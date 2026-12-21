@@ -3,9 +3,6 @@
 #include "Utilities/Serializer.h"
 #include "NES/Mappers/Homebrew/RainbowFS.h"
 
-#include "Shared/Emulator.h"
-#include "Shared/BatteryManager.h"
-
 // #define CURL_STATICLIB
 // #include "NES/Mappers/Homebrew/cURL/curl.h"
 
@@ -102,7 +99,7 @@ struct UPDpoolAddress final : public ISerializable
 class RainbowEsp final : public ISerializable
 {
 public:
-	RainbowEsp(Emulator* emu, const string& fsPath);
+	RainbowEsp(const string& fsPath);
 	~RainbowEsp();
 
 	void rx(uint8_t v);
@@ -444,8 +441,6 @@ private:
 	void downloadFile(string const& url, uint8_t path, uint8_t file);
 	void cleanupDownload();
 
-	Emulator* _emu = nullptr;
-
 	deque<uint8_t> rx_buffer;
 	deque<uint8_t> tx_buffer;
 	deque<deque<uint8_t>> tx_messages;
@@ -618,7 +613,6 @@ protected:
 		}
 
 		// Not serialized yet:
-		// - _emu: runtime dependency provided by the mapper/console.
 		// - fsPath: host path used to load/save the backing filesystems.
 		// - ping_ready / ping_thread: transient async state.
 		// - udp_socket / tcp_socket / server_addr: OS socket state must be recreated.

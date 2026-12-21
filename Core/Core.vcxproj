@@ -23,6 +23,7 @@
     <ClInclude Include="GBA\GbaWaitStates.h" />
     <ClInclude Include="NES\Epsm.h" />
     <ClInclude Include="NES\Mappers\Homebrew\Rainbow.h" />
+    <ClInclude Include="NES\Mappers\Homebrew\pping.h" />
     <ClInclude Include="NES\Mappers\Homebrew\RainbowESP.h" />
     <ClInclude Include="NES\Mappers\Homebrew\RainbowFS.h" />
     <ClInclude Include="NES\Mappers\Homebrew\RainbowAudio.h" />
@@ -887,6 +888,9 @@
     <ClCompile Include="NES\Loaders\StudyBoxLoader.cpp" />
     <ClCompile Include="NES\Loaders\UnifLoader.cpp" />
     <ClCompile Include="NES\Mappers\Homebrew\Rainbow.cpp" />
+    <ClCompile Include="NES\Mappers\Homebrew\pping.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
     <ClCompile Include="NES\Mappers\Homebrew\RainbowESP.cpp" />
     <ClCompile Include="NES\Mappers\Homebrew\RainbowFS.cpp" />
     <ClCompile Include="Shared\Movies\BizHawkMovie.cpp" />

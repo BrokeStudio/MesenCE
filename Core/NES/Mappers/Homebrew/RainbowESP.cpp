@@ -2,7 +2,7 @@
 #define _WINSOCK_DEPRECATED_NO_WARNINGS
 #include "NES/Mappers/Homebrew/RainbowESP.h"
 #include "NES/Mappers/Homebrew/RainbowFS.h"
-//#include "NES/Mappers/Homebrew/pping.h" // TODO: add ping support
+#include "NES/Mappers/Homebrew/pping.h"
 #include "Shared/MessageManager.h"
 #include "Utilities/HexUtilities.h"
 #include "Utilities/CRC32.h"
@@ -42,18 +42,21 @@ typedef SSIZE_T ssize_t;
 
 #endif
 
+#define rainbowLog MessageManager::Log
+#define toHex HexUtilities::ToHex
+
 #ifndef RAINBOW_DEBUG_ESP
 #define RAINBOW_DEBUG_ESP 0
 #endif
 
 #if RAINBOW_DEBUG_ESP >= 1
-#define UDBG(...) MessageManager::Log(__VA_ARGS__)
+#define UDBG(...) rainbowLog(__VA_ARGS__)
 #else
 #define UDBG(...)
 #endif
 
 #if RAINBOW_DEBUG_ESP >= 2
-#define UDBG_FLOOD(...) MessageManager::Log(__VA_ARGS__)
+#define UDBG_FLOOD(...) rainbowLog(__VA_ARGS__)
 #else
 #define UDBG_FLOOD(...)
 #endif
@@ -150,11 +153,10 @@ const RainbowFsFile* RainbowEsp::GetWorkingFile() const
 	return working_file.active ? getFileSystem(working_file.drive).FindFile(working_file.path) : nullptr;
 }
 
-RainbowEsp::RainbowEsp(Emulator* emu, const string& fsPath)
+RainbowEsp::RainbowEsp(const string& fsPath)
 {
 	UDBG("[Rainbow] RainbowEsp constructor");
 
-	this->_emu = emu;
 	this->fsPath = fsPath;
 	this->fileSystems[0].target = RainbowFsTarget::EspFlash;
 	this->fileSystems[1].target = RainbowFsTarget::SdCard;
@@ -165,8 +167,8 @@ RainbowEsp::RainbowEsp(Emulator* emu, const string& fsPath)
 	int wsa_result = WSAStartup(MAKEWORD(2, 2), &d);
 	if(wsa_result != 0) {
 		string wsa_err = string("error code ") + std::to_string(wsa_result);
-		LPTSTR wsa_msg = NULL;
-		if(FormatMessage(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, NULL, wsa_result, 0, (LPTSTR)&wsa_msg, 0, NULL) > 0) {
+		LPWSTR wsa_msg = NULL;
+		if(FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM, NULL, wsa_result, 0, (LPWSTR)&wsa_msg, 0, NULL) > 0) {
 			std::wstring wmsg(wsa_msg);
 			wsa_err = string(wmsg.begin(), wmsg.end());
 			if(!wsa_err.empty() && wsa_err.back() == '\n') wsa_err.pop_back();
@@ -245,7 +247,7 @@ RainbowEsp::~RainbowEsp()
 
 void RainbowEsp::rx(uint8_t v)
 {
-	UDBG_FLOOD("[Rainbow] ESP rx " + HexUtilities::ToHex(v));
+	UDBG_FLOOD("[Rainbow] ESP rx " + toHex(v));
 	if(this->msg_first_byte) {
 		this->msg_first_byte = false;
 		this->msg_length = v + 1;
@@ -277,7 +279,7 @@ uint8_t RainbowEsp::tx()
 		this->tx_buffer.pop_front();
 	}
 
-	UDBG_FLOOD("[Rainbow] ESP tx " + HexUtilities::ToHex(last_byte_read));
+	UDBG_FLOOD("[Rainbow] ESP tx " + toHex(last_byte_read));
 	return last_byte_read;
 }
 
@@ -331,7 +333,7 @@ void RainbowEsp::processBufferedMessage()
 			static bool isRainbowDebugEnabled = RAINBOW_DEBUG_ESP > 0;
 			if(isRainbowDebugEnabled || (this->debug_config & 1)) {
 				for(deque<uint8_t>::const_iterator cur = this->rx_buffer.begin() + 2; cur < this->rx_buffer.end(); ++cur) {
-					dbgMessage += HexUtilities::ToHex(*cur) + " ";
+					dbgMessage += toHex(*cur) + " ";
 				}
 				UDBG(dbgMessage);
 			}
@@ -1442,7 +1444,7 @@ void RainbowEsp::processBufferedMessage()
 				if(this->working_file.active) {
 					uint8_t const n = this->rx_buffer.at(2) <= 253 ? this->rx_buffer.at(2) : 253;
 					this->working_file.offset += this->readFile(n);
-					UDBG("[Rainbow] ESP working file offset: " + std::to_string(this->working_file.offset) + "(" + HexUtilities::ToHex(this->working_file.offset) + ")");
+					UDBG("[Rainbow] ESP working file offset: " + std::to_string(this->working_file.offset) + "(" + toHex(this->working_file.offset) + ")");
 					/*UDBG("file size: %lu bytes\n", this->esp_files[this->working_path_auto][this->working_file_auto].size());
 					if (this->working_file.offset > this->esp_files[this->working_path_auto][this->working_file_auto].size()) {
 						this->working_file.offset = this->esp_files[this->working_path_auto][this->working_file_auto].size();
@@ -1881,7 +1883,7 @@ void RainbowEsp::processBufferedMessage()
 			}
 			break;
 		default:
-			UDBG("[Rainbow] ESP received unknown message " + HexUtilities::ToHex(this->rx_buffer.at(1)));
+			UDBG("[Rainbow] ESP received unknown message " + toHex(this->rx_buffer.at(1)));
 			break;
 	};
 
@@ -2030,7 +2032,7 @@ void RainbowEsp::loadFileSystem(RainbowFsTarget drive, uint64_t driveSize, strin
 {
 	string error;
 	if(!RainbowFs::Load(fsname, drive, driveSize, getFileSystem(drive), error)) {
-		MessageManager::Log("[Rainbow] Could not load file system image '" + fsname + "': " + error);
+		rainbowLog("[Rainbow] Could not load file system image '" + fsname + "': " + error);
 		return;
 	}
 	this->fileSystemsDirty[static_cast<uint8_t>(drive)] = false;
@@ -2050,7 +2052,7 @@ void RainbowEsp::saveFileSystem(RainbowFsTarget drive, string fsname, bool force
 	if(!force && !this->fileSystemsDirty[index]) return;
 	string error;
 	if(!RainbowFs::Save(fsname, getFileSystem(drive), error)) {
-		MessageManager::Log("[Rainbow] Could not save file system image '" + fsname + "': " + error);
+		rainbowLog("[Rainbow] Could not save file system image '" + fsname + "': " + error);
 		return;
 	}
 	this->fileSystemsDirty[index] = false;
@@ -2071,7 +2073,7 @@ void RainbowEsp::sendUdpDatagramToServer(I begin, I end)
 #	if RAINBOW_DEBUG_ESP >= 2
 	string dbgMessage = "[Rainbow] UDP data: ";
 	for(I cur = begin; cur < end; ++cur) {
-		dbgMessage += HexUtilities::ToHex(*cur) + " ";
+		dbgMessage += toHex(*cur) + " ";
 	}
 	UDBG(dbgMessage);
 #	endif
@@ -2104,7 +2106,7 @@ void RainbowEsp::sendUdpDatagramToPool(I begin, I end)
 #	if RAINBOW_DEBUG_ESP >= 2
 	string dbgMessage = "[Rainbow] UDP data: ";
 	for(I cur = begin; cur < end; ++cur) {
-		dbgMessage += HexUtilities::ToHex(*cur) + " ";
+		dbgMessage += toHex(*cur) + " ";
 	}
 	UDBG(dbgMessage);
 #	endif
@@ -2150,7 +2152,7 @@ void RainbowEsp::sendTcpDataToServer(I begin, I end)
 #	if RAINBOW_DEBUG_ESP >= 2
 	string dbgMessage = "[Rainbow] TCP data: ";
 	for(I cur = begin; cur < end; ++cur) {
-		dbgMessage += HexUtilities::ToHex(*cur) + " ";
+		dbgMessage += toHex(*cur) + " ";
 	}
 	UDBG(dbgMessage);
 #	endif
@@ -2223,7 +2225,7 @@ deque<uint8_t> RainbowEsp::read_socket(int& socket, bool isPersistentConnection)
 #if RAINBOW_DEBUG_ESP >= 2
 				string dbgMessage = "[Rainbow] socket data: ";
 				for(auto it = data.begin(); it != data.begin() + msg_len; ++it) {
-					dbgMessage += HexUtilities::ToHex(*it) + " ";
+					dbgMessage += toHex(*it) + " ";
 				}
 				UDBG(dbgMessage);
 #endif
@@ -2490,7 +2492,7 @@ std::pair<bool, sockaddr> RainbowEsp::resolve_address(string address, uint16_t p
 	int getresult = getaddrinfo(address.c_str(), std::to_string(port).c_str(), &hint, &addrInfo);
 	if(getresult != 0) {
 #ifdef _WIN32
-		std::wstring gai_werror(gai_strerror(getresult));
+		std::wstring gai_werror(gai_strerrorW(getresult));
 		string gai_error(gai_werror.begin(), gai_werror.end());
 #else
 		string gai_error(gai_strerror(getresult));

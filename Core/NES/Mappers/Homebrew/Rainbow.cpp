@@ -36,7 +36,7 @@ void Rainbow::InitMapper()
 void Rainbow::InitMapper(RomData& romData)
 {
 	string romname = romData.Info.Path + FolderUtilities::GetFilename(romData.Info.Filename, false);
-	_esp.reset(new RainbowEsp(_emu, romname));
+	_esp.reset(new RainbowEsp(romname));
 	EspClearMessageReceived();
 }
 

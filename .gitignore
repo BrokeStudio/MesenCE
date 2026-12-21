@@ -185,6 +185,7 @@ PGOHelper/PGOMesenHome
 *.profdata
 
 packages/*
+/vcpkg_installed/
 
 !Libretro/hakchi/bin
 

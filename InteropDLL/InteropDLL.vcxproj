@@ -234,6 +234,7 @@
       <Project>{7761e790-b42c-4179-8550-8365ff9eb23e}</Project>
     </ProjectReference>
   </ItemGroup>
+  <Import Project="..\RainbowCurl.props" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

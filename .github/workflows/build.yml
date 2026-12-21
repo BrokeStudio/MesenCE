@@ -92,7 +92,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qy
-          sudo apt-get install -qy ccache # The compilers are already installed on GitHub's runners.
+          sudo apt-get install -qy ccache libcurl4-openssl-dev # The compilers are already installed on GitHub's runners.
 
       - name: Setup CCache
         uses: ./.github/actions/setup-ccache-action
@@ -143,7 +143,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update -qy
-          sudo apt-get install -qy libfuse2 ccache # The compilers are already installed on GitHub's runners.
+          sudo apt-get install -qy libfuse2 ccache libcurl4-openssl-dev # The compilers are already installed on GitHub's runners.
 
       - name: Setup CCache
         uses: ./.github/actions/setup-ccache-action

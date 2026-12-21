@@ -9,8 +9,9 @@
 #include <assert.h>
 #include <array>
 #include <atomic>
-#include <deque>
+#include <future>
 #include <thread>
+#include <deque>
 #include <fstream>
 #include <chrono>
 
@@ -22,8 +23,6 @@ using std::max;
 using std::ifstream;
 using std::ofstream;
 using std::string;
-using std::atomic;
-using std::thread;
 using std::deque;
 
 #ifdef _WIN32
@@ -430,8 +429,18 @@ private:
 
 	bool getIpMacAddresses(char* macAddr, char* ipAddr);
 
-	//void pingRequest(uint8_t n);
-	//void receivePingResult();
+	enum class PingMode { Normal, Legacy };
+	struct PingResult
+	{
+		uint32_t minMs = 0;
+		uint32_t maxMs = 0;
+		uint32_t avgMs = 0;
+		uint8_t lost = 0;
+	};
+
+	ping_start_status_t startPing(const string& host, uint8_t count, PingMode mode);
+	void receivePingResult();
+	void cancelPing();
 
 	pair<bool, sockaddr> resolve_address(string address, uint16_t port);
 	static deque<uint8_t> read_socket(int& socket, bool connectionOriented);
@@ -468,8 +477,12 @@ private:
 	uint8_t ping_avg = 0;
 	uint8_t ping_max = 0;
 	uint8_t ping_lost = 0;
-	atomic<bool> ping_ready;
-	thread ping_thread;
+	ping_result_status_t ping_status = ping_result_status_t::IDLE;
+	PingMode ping_mode = PingMode::Normal;
+	PingResult pending_ping;
+	std::atomic<bool> ping_ready{ false };
+	std::thread ping_thread;
+	std::promise<void> ping_cancel;
 
 	int udp_socket = -1;
 	sockaddr server_addr;
@@ -500,6 +513,15 @@ protected:
 		SV(debug_config);
 		SV(wifi_config);
 
+		if(!s.IsSaving()) {
+			cancelPing();
+			ping_status = ping_result_status_t::IDLE;
+		}
+		SV(ping_status);
+		// In-flight ICMP requests cannot be restored.
+		if(!s.IsSaving() && ping_status == ping_result_status_t::RUNNING) {
+			ping_status = ping_result_status_t::IDLE;
+		}
 		SV(ping_min);
 		SV(ping_avg);
 		SV(ping_max);
@@ -614,7 +636,7 @@ protected:
 
 		// Not serialized yet:
 		// - fsPath: host path used to load/save the backing filesystems.
-		// - ping_ready / ping_thread: transient async state.
+		// - Pending ping and worker state are transient.
 		// - udp_socket / tcp_socket / server_addr: OS socket state must be recreated.
 		// - Any in-flight download/cURL state: runtime-only and not safely restorable.
 	}

@@ -7,6 +7,7 @@
 #include "Utilities/HexUtilities.h"
 #include "Utilities/CRC32.h"
 
+#include <memory>
 #include <set>
 
 #ifdef _WIN32
@@ -230,9 +231,6 @@ RainbowEsp::RainbowEsp(const string& fsPath)
 	// load file sytems
 	this->loadFileSystems();
 
-	// Mark ping result as useless
-	this->ping_ready = false;
-
 	// Initialize download system
 	this->initDownload();
 }
@@ -240,6 +238,7 @@ RainbowEsp::RainbowEsp(const string& fsPath)
 RainbowEsp::~RainbowEsp()
 {
 	UDBG("[Rainbow] RainbowEsp destructor");
+	cancelPing();
 	this->saveFileSystems();
 	this->closeConnection();
 	this->cleanupDownload();
@@ -264,7 +263,7 @@ uint8_t RainbowEsp::tx()
 {
 	// Refresh buffer from network
 	this->receiveDataFromServer();
-	//this->receivePingResult(); // TODO: add ping support
+	receivePingResult();
 
 	// Fill buffer with the next message (if needed)
 	if(this->tx_buffer.empty() && !this->tx_messages.empty()) {
@@ -286,7 +285,7 @@ uint8_t RainbowEsp::tx()
 bool RainbowEsp::getDataReadyIO()
 {
 	this->receiveDataFromServer();
-	//this->receivePingResult(); // TODO: add ping support
+	receivePingResult();
 	return !(this->tx_buffer.empty() && this->tx_messages.empty());
 }
 
@@ -296,6 +295,8 @@ void RainbowEsp::processBufferedMessage()
 	uint8_t const message_size = this->rx_buffer.front();
 	assert(message_size >= 1); // minimal payload is one byte (type)
 	assert(this->rx_buffer.size() == static_cast<deque<uint8_t>::size_type>(message_size) + 1); // Buffer size must match declared payload size
+
+	receivePingResult();
 
 	// Process the message in RX buffer
 	switch(static_cast<toesp_cmds_t>(this->rx_buffer.at(1))) {
@@ -342,7 +343,6 @@ void RainbowEsp::processBufferedMessage()
 		case toesp_cmds_t::BUFFER_CLEAR_RX_TX:
 			UDBG("[Rainbow] ESP received command BUFFER_CLEAR_RX_TX");
 			this->receiveDataFromServer();
-			//this->receivePingResult(); // TODO: add ping support
 			this->tx_buffer.clear();
 			this->tx_messages.clear();
 			this->rx_buffer.clear();
@@ -571,19 +571,36 @@ void RainbowEsp::processBufferedMessage()
 
 			// PING CMDS
 		case toesp_cmds_t::PING_START:
+		{
 			UDBG("[Rainbow] ESP received command PING_START");
-			UDBG("[Rainbow] Command to implement");
-			this->tx_messages.push_back({ 2, static_cast<uint8_t>(fromesp_cmds_t::PING_STATUS), static_cast<uint8_t>(ping_start_status_t::START_FAILED) });
+			auto status = ping_start_status_t::MALFORMED;
+			if(message_size >= 3 && message_size <= 67) {
+				uint8_t length = rx_buffer[2];
+				if(length > 0 && length <= 64 && (message_size == length + 2 || message_size == length + 3)) {
+					string host(rx_buffer.begin() + 3, rx_buffer.begin() + 3 + length);
+					uint8_t count = message_size == length + 3 ? rx_buffer.back() : 0;
+					status = startPing(host, count, PingMode::Normal);
+				}
+			}
+			tx_messages.push_back({ 2, static_cast<uint8_t>(fromesp_cmds_t::PING_STATUS), static_cast<uint8_t>(status) });
 			break;
+		}
 		case toesp_cmds_t::PING_GET_RESULT:
+		{
 			UDBG("[Rainbow] ESP received command PING_GET_RESULT");
-			UDBG("[Rainbow] Command to implement");
-			this->tx_messages.push_back({ 2, static_cast<uint8_t>(fromesp_cmds_t::PING_RESULT), static_cast<uint8_t>(ping_result_status_t::IDLE) });
+			auto status = message_size == 1 ? ping_status : ping_result_status_t::MALFORMED;
+			auto id = static_cast<uint8_t>(fromesp_cmds_t::PING_RESULT);
+			if(status == ping_result_status_t::DONE) {
+				tx_messages.push_back({ 6, id, static_cast<uint8_t>(status), ping_min, ping_max, ping_avg, ping_lost });
+			} else {
+				tx_messages.push_back({ 2, id, static_cast<uint8_t>(status) });
+			}
 			break;
+		}
 
-			// AP CMDS
+		// AP CMDS
 
-			// AP_GET_SSID command is not relevant here, so we'll just use fake data
+		// AP_GET_SSID command is not relevant here, so we'll just use fake data
 		case toesp_cmds_t::AP_GET_SSID:
 			UDBG("[Rainbow] ESP received command AP_GET_SSID");
 			if((this->wifi_config & static_cast<uint8_t>(wifi_config_flags_t::ACCESS_POINT_ENABLE)) == static_cast<uint8_t>(wifi_config_flags_t::ACCESS_POINT_ENABLE)) {
@@ -768,40 +785,27 @@ void RainbowEsp::processBufferedMessage()
 			break;
 		}
 		case toesp_cmds_t::SERVER_GET_PING:
+		{
 			UDBG("[Rainbow] ESP received command SERVER_GET_PING");
-			if(!this->ping_thread.joinable()) {
-				if(this->server_settings_address.empty()) {
-					this->tx_messages.push_back({
-						1,
-						static_cast<uint8_t>(fromesp_cmds_t::SERVER_PING)
-					});
-				} else if(message_size >= 1) {
-					assert(!this->ping_thread.joinable());
-					this->ping_ready = false;
-					uint8_t n = (message_size == 1 ? 0 : this->rx_buffer.at(2));
-					if(n == 0) {
-						n = 4;
-					}
-					//this->ping_thread = thread(&RainbowEsp::pingRequest, this, n); // TODO: add ping support
-
-					// send back dummy values
-					this->tx_messages.push_back({
-						5,
-						static_cast<uint8_t>(fromesp_cmds_t::SERVER_PING),
-						20, //this->ping_min,
-						20, //this->ping_max,
-						20, //this->ping_avg,
-						0 //this->ping_lost
-					});
-
-				}
+			if(message_size > 2) {
+				break;
+			}
+			auto status = startPing(server_settings_address, message_size == 2 ? rx_buffer[2] : 0, PingMode::Legacy);
+			if(status == ping_start_status_t::BAD_HOST || status == ping_start_status_t::START_FAILED) {
+				tx_messages.push_back({ 1, static_cast<uint8_t>(fromesp_cmds_t::SERVER_PING) });
 			}
 			break;
+		}
 		case toesp_cmds_t::SERVER_PING_START:
+		{
 			UDBG("[Rainbow] ESP received command SERVER_PING_START");
-			UDBG("[Rainbow] Command to implement");
-			this->tx_messages.push_back({ 2, static_cast<uint8_t>(fromesp_cmds_t::PING_STATUS), static_cast<uint8_t>(ping_start_status_t::START_FAILED) });
+			auto status = ping_start_status_t::MALFORMED;
+			if(message_size <= 2) {
+				status = startPing(server_settings_address, message_size == 2 ? rx_buffer[2] : 0, PingMode::Normal);
+			}
+			tx_messages.push_back({ 2, static_cast<uint8_t>(fromesp_cmds_t::PING_STATUS), static_cast<uint8_t>(status) });
 			break;
+		}
 		case toesp_cmds_t::SERVER_SET_PROTOCOL:
 		{
 			UDBG("[Rainbow] ESP received command SERVER_SET_PROTOCOL");
@@ -2404,79 +2408,94 @@ bool RainbowEsp::getIpMacAddresses(char* macAddr, char* ipAddr)
 #endif
 }
 
-/*
-// TODO: add ping support
-void RainbowEsp::pingRequest(uint8_t n)
+RainbowEsp::ping_start_status_t RainbowEsp::startPing(const string& host, uint8_t count, PingMode mode)
 {
-	using std::chrono::time_point;
-	using std::chrono::steady_clock;
-	using std::chrono::duration_cast;
-	using std::chrono::milliseconds;
-
-	uint8_t ping_min = 255;
-	uint8_t ping_max = 0;
-	uint32_t total_ms = 0;
-	uint8_t lost = 0;
-
-	pping_s* pping = pping_init(this->server_settings_address.c_str());
-	if(pping == NULL) {
-		lost = n;
-	} else {
-		for(uint8_t i = 0; i < n; ++i) {
-			time_point<steady_clock> begin = steady_clock::now();
-			int r = pping_ping(pping);
-			time_point<steady_clock> end = steady_clock::now();
-
-			if(r != 0) {
-				UDBG("[Rainbow] RainbowEsp ping lost packet\n");
-				++lost;
-			} else {
-				uint32_t const round_trip_time_ms = duration_cast<milliseconds>(end - begin).count();
-				uint8_t const rtt = (round_trip_time_ms + 2) / 4;
-				UDBG("[Rainbow] RainbowEsp ping %d ms\n", round_trip_time_ms);
-				ping_min = min(ping_min, rtt);
-				ping_max = max(ping_max, rtt);
-				total_ms += round_trip_time_ms;
-			}
-
-			if(i < n - 1) {
-				std::this_thread::sleep_for(std::chrono::seconds(1));
-			}
-		}
-		pping_free(pping);
+	if(ping_status == ping_result_status_t::RUNNING) {
+		return ping_start_status_t::BUSY;
 	}
 
-	this->ping_min = ping_min;
-	if(lost < n) {
-		this->ping_avg = ((total_ms / (n - lost)) + 2) / 4;
+	// Resolve before accepting the request. BAD_HOST preserves the previous result.
+	int badHost = 0;
+	using PingPtr = std::unique_ptr<pping_s, decltype(&pping_free)>;
+	PingPtr ping(pping_init(host.c_str(), &badHost), pping_free);
+	if(badHost) {
+		return ping_start_status_t::BAD_HOST;
 	}
-	this->ping_max = ping_max;
-	this->ping_lost = lost;
-	this->ping_ready = true;
-	UDBG("[Rainbow] RainbowEsp ping stored: %d/%d/%d/%d (min/max/avg/lost)\n", this->ping_min, this->ping_max, this->ping_avg, this->ping_lost);
+	ping_status = ping_result_status_t::START_FAILED;
+	if(!ping) {
+		return ping_start_status_t::START_FAILED;
+	}
+
+	if(count == 0) {
+		count = 4;
+	}
+	try {
+		ping_cancel = std::promise<void>();
+		ping_thread = std::thread([this, ping = std::move(ping), cancel = ping_cancel.get_future(), count]() {
+			using namespace std::chrono;
+			PingResult result;
+			uint32_t totalMs = 0;
+			for(int i = 0; i < count; i++) {
+				auto begin = steady_clock::now();
+				if(pping_ping(ping.get()) != 0) {
+					result.lost++;
+				} else {
+					auto ms = static_cast<uint32_t>(duration_cast<milliseconds>(steady_clock::now() - begin).count());
+					totalMs += ms;
+					if(result.minMs == 0 || ms < result.minMs) {
+						result.minMs = ms;
+					}
+					result.maxMs = max(result.maxMs, ms);
+				}
+				if(i + 1 < count && cancel.wait_until(begin + seconds(1)) == std::future_status::ready) {
+					return;
+				}
+			}
+			if(result.lost < count) {
+				result.avgMs = totalMs / (count - result.lost);
+			}
+			pending_ping = result;
+			ping_ready = true;
+		});
+	} catch(const std::system_error&) {
+		return ping_start_status_t::START_FAILED;
+	} catch(const std::bad_alloc&) {
+		return ping_start_status_t::START_FAILED;
+	}
+	ping_mode = mode;
+	ping_status = ping_result_status_t::RUNNING;
+	return ping_start_status_t::STARTED;
 }
 
-// TODO: add ping support
 void RainbowEsp::receivePingResult()
 {
-	if(!this->ping_ready) {
+	// Called on every emulated CPU cycle. Only join once the worker has finished.
+	if(!ping_ready) {
 		return;
 	}
-	assert(this->ping_thread.joinable());
 
-	this->ping_thread.join();
-	this->ping_ready = false;
-
-	this->tx_messages.push_back({
-		5,
-		static_cast<uint8_t>(fromesp_cmds_t::SERVER_PING),
-		this->ping_min,
-		this->ping_max,
-		this->ping_avg,
-		this->ping_lost
-	});
+	// The ESP sends the low byte of each duration in units of 4 ms.
+	ping_thread.join();
+	ping_ready = false;
+	const auto& result = pending_ping;
+	ping_min = static_cast<uint8_t>(result.minMs >> 2);
+	ping_max = static_cast<uint8_t>(result.maxMs >> 2);
+	ping_avg = static_cast<uint8_t>(result.avgMs >> 2);
+	ping_lost = result.lost;
+	ping_status = ping_result_status_t::DONE;
+	if(ping_mode == PingMode::Legacy) {
+		tx_messages.push_back({ 5, static_cast<uint8_t>(fromesp_cmds_t::SERVER_PING), ping_min, ping_max, ping_avg, ping_lost });
+	}
 }
-*/
+
+void RainbowEsp::cancelPing()
+{
+	if(ping_thread.joinable()) {
+		ping_cancel.set_value();
+		ping_thread.join();
+		ping_ready = false;
+	}
+}
 
 std::pair<bool, sockaddr> RainbowEsp::resolve_address(string address, uint16_t port)
 {

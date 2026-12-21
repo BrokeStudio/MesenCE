@@ -14,6 +14,7 @@
  * Include pping.h and compile pping.cpp separately.
  *
  * Author: Sylvain Gadrat
+ * Updated by Antoine GOHIN / 2026-12-21
  * License: WTFPL v2
  */
 
@@ -21,38 +22,14 @@
 extern "C" {
 #endif
 
-	/** Ping an address, return after receiving the response
-	 * @return 0: success ; 1 failure ; 2 timeout
-	 *
-	 * Can resolve domain name, beware that it will take significant time. Avoid
-	 * using it (especially with a domain name) to measure round trip time.
-	 */
-	int pping_easy_ping(char const* addr);
-
-	/* More complete API
-	 *
-	 * Usage example:
-	 *   void my_ping_func() {
-	 *     struct pping_s* pping;
-	 *     int result;
-	 *
-	 *     pping = pping_init("example.com");
-	 *
-	 *     r = pping_ping(pping);
-	 *     if (r != 0) printf("lost first packet\n");
-	 *     r = pping_ping(pping);
-	 *     if (r != 0) printf("lost second packet\n");
-	 *     // ...
-	 *
-	 *     pping_free(pping);
-	 *   }
-	 *
-	 * Notes:
-	 *   Time consuming tasks (like DNS resolution) are done in pping_init().
-	 *   Time spent in pping_ping() is near the round trip time
-	 */
 	struct pping_s;
-	struct pping_s* pping_init(const char* addr);
+
+	/* Resolve addr and prepare ICMP. Returns NULL on failure.
+	 * If supplied, bad_host is set to 1 for an empty or unresolved host, 0 otherwise.
+	 */
+	struct pping_s* pping_init(const char* addr, int* bad_host);
+
+	/* Send one request. Returns 0 on success, 1 on error, 2 on timeout. */
 	int pping_ping(struct pping_s* pping);
 	void pping_free(struct pping_s* pping);
 

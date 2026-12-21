@@ -11,6 +11,7 @@
  * Include pping.h and compile pping.cpp separately.
  *
  * Author: Sylvain Gadrat
+ * Updated by Antoine GOHIN / 2026-12-21
  * License: WTFPL v2 (except copy-pasted parts from random locations, they are the property of their authors)
  */
 
@@ -31,6 +32,7 @@
 #define PPING_DBG(...)
 #endif
 
+#include "pping.h"
 #include <stdio.h>
 #include <sys/types.h>
 #include <string.h>
@@ -103,13 +105,6 @@ static char* net_payload(void* p)
 	return (char*)p;
 }
 
-// errno underused on Windows
-static void merror(char const* m)
-{
-	//TODO get a description of the error, in the meantime go check it here https://docs.microsoft.com/fr-fr/windows/win32/winsock/windows-sockets-error-codes-2
-	PPING_DBG("%s: error %d\n", m, WSAGetLastError());
-}
-
 #else
 #ifdef __APPLE__
 
@@ -160,12 +155,19 @@ static void* net_payload(void* p)
 {
 	return p;
 }
+#endif
+
+#ifdef PPING_DEBUG
 static void merror(char const* m)
 {
-#ifdef PPING_DEBUG
+#ifdef _WIN32
+	PPING_DBG("%s: error %d\n", m, WSAGetLastError());
+#else
 	perror(m);
 #endif
 }
+#else
+#define merror(...) ((void)0)
 #endif
 
 // Define the Packet Constants ping packet size
@@ -228,7 +230,7 @@ extern "C"
 		}
 		sum = (sum >> 16) + (sum & 0xFFFF);
 		sum += (sum >> 16);
-		result = ~sum;
+		result = static_cast<unsigned short>(~sum);
 		return result;
 	}
 
@@ -244,7 +246,7 @@ extern "C"
 
 		addr_con->sin_family = he->h_addrtype;
 		addr_con->sin_port = htons(PORT_NO);
-		addr_con->sin_addr.s_addr = *(long*)he->h_addr;
+		memcpy(&addr_con->sin_addr, he->h_addr, sizeof(addr_con->sin_addr));
 		return 0;
 	}
 
@@ -264,7 +266,8 @@ extern "C"
 		}
 		ping_msg[i] = 0;
 
-		reply_size = sizeof(ICMP_ECHO_REPLY) + sizeof(ping_msg);
+		// Reserve 8 additional bytes for an ICMP error message
+		reply_size = sizeof(ICMP_ECHO_REPLY) + sizeof(ping_msg) + 8;
 		reply_buffer = (VOID*)malloc(reply_size);
 		if(reply_buffer == NULL) {
 			PPING_DBG("failed to allocate reply buffer\n");
@@ -273,18 +276,12 @@ extern "C"
 
 		r = IcmpSendEcho(
 			icmp_file, ipaddr, ping_msg, sizeof(ping_msg), NULL, reply_buffer, reply_size, RECV_TIMEOUT * 1000);
-		if(r == 0) {
-			free(reply_buffer);
-			if(GetLastError() == WSA_QOS_ADMISSION_FAILURE) {
-				return 2;
-			} else {
-				PPING_DBG("IcmpSendEcho error: %ld\n", GetLastError());
-				return 1;
-			}
-		}
-
+		DWORD status = r ? static_cast<ICMP_ECHO_REPLY*>(reply_buffer)->Status : GetLastError();
 		free(reply_buffer);
-		return 0;
+		if(r && status == IP_SUCCESS) {
+			return 0;
+		}
+		return status == IP_REQ_TIMED_OUT ? 2 : 1;
 	}
 #endif
 
@@ -295,9 +292,13 @@ extern "C"
 
 		struct ping_pkt pckt;
 		struct sockaddr_in r_addr;
+#ifdef _WIN32
+		DWORD tv_out = RECV_TIMEOUT * 1000;
+#else
 		struct timeval tv_out;
 		tv_out.tv_sec = RECV_TIMEOUT;
 		tv_out.tv_usec = 0;
+#endif
 
 		// Set socket TTL
 		if(setsockopt(ping_sockfd, SOL_IP, IP_TTL, net_payload(&ttl_val), sizeof(ttl_val)) != 0) {
@@ -310,13 +311,13 @@ extern "C"
 
 		pckt.hdr.type = ICMP_ECHO;
 		if(sock_is_raw) {
-			pckt.hdr.un.echo.id = getpid();
+			pckt.hdr.un.echo.id = static_cast<uint16_t>(getpid());
 		} else {
 			pckt.hdr.un.echo.id = 0;
 		}
 
 		for(i = 0; i < sizeof(pckt.msg) - 1; i++) {
-			pckt.msg[i] = i + '0';
+			pckt.msg[i] = static_cast<char>(i + '0');
 		}
 
 		pckt.msg[i] = 0;
@@ -330,7 +331,9 @@ extern "C"
 		}
 
 		// Wait for packet
-		setsockopt(ping_sockfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv_out, sizeof tv_out);
+		if(setsockopt(ping_sockfd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv_out, sizeof tv_out) != 0) {
+			return 1;
+		}
 
 		char* rcv_buf = (char*)&pckt.hdr;
 		int rcv_buf_len = sizeof(pckt.hdr) + sizeof(pckt.msg);
@@ -368,24 +371,20 @@ extern "C"
 			return 0;
 	}
 
-	struct pping_s* pping_init(char const* addr)
+	struct pping_s* pping_init(char const* addr, int* bad_host)
 	{
-		struct pping_s* pping;
 		int skip_socket_creation;
-
-		// Sanity check
-		if(addr == NULL) {
-			PPING_DBG("empty address\n");
+		if(bad_host) *bad_host = 0;
+		if(!addr || !*addr) {
+			if(bad_host) *bad_host = 1;
 			return NULL;
 		}
 
-		// Winsock initialization
-		if(net_init() != 0) {
+		auto pping = static_cast<pping_s*>(calloc(1, sizeof(pping_s)));
+		if(!pping || net_init() != 0) {
+			free(pping);
 			return NULL;
 		}
-
-		// Allocate pping
-		pping = (struct pping_s*)malloc(sizeof(struct pping_s));
 		pping->socket = invalid_socket;
 		pping->socket_is_raw = 0;
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__) || defined(__NT__)
@@ -394,8 +393,8 @@ extern "C"
 
 		// DNS lookup
 		if(dns_lookup(addr, &pping->addr)) {
-			merror("DNS lookup failed");
-			free(pping);
+			if(bad_host) *bad_host = 1;
+			pping_free(pping);
 			return NULL;
 		}
 
@@ -418,6 +417,8 @@ extern "C"
 				pping->socket = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
 				if(pping->socket == invalid_socket) {
 					merror("failed to create socket");
+					pping_free(pping);
+					return NULL;
 				}
 			}
 
@@ -450,21 +451,15 @@ extern "C"
 
 	void pping_free(struct pping_s* pping)
 	{
+		if(!pping) return;
+#ifdef _WIN32
+		if(pping->icmp_file != INVALID_HANDLE_VALUE) IcmpCloseHandle(pping->icmp_file);
+		if(pping->socket != invalid_socket) closesocket(pping->socket);
+		WSACleanup();
+#else
+		if(pping->socket != invalid_socket) close(pping->socket);
+#endif
 		free(pping);
-	}
-
-	int pping_easy_ping(char const* addr)
-	{
-		struct pping_s* pping;
-		int r;
-
-		pping = pping_init(addr);
-		if(pping == NULL) {
-			return 1;
-		}
-		r = pping_ping(pping);
-		pping_free(pping);
-		return r;
 	}
 
 #ifdef __cplusplus

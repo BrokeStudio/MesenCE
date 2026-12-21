@@ -119,6 +119,19 @@ uint8_t Rainbow::ReadRam(uint16_t addr)
 	return BaseMapper::InternalRead(addr);
 }
 
+uint8_t Rainbow::PeekRam(uint16_t addr)
+{
+	if(addr >= 0x4280 && addr < 0x4781) {
+		//Built-in OAM functions
+		uint16_t offset = addr - 0x4280;
+		if(offset < sizeof(_oamCode)) {
+			return _oamCode[offset];
+		}
+	}
+
+	return BaseMapper::PeekRam(addr);
+}
+
 void Rainbow::GenerateExtUpdate()
 {
 	if(_oamCodeLocked) {
@@ -286,7 +299,6 @@ void Rainbow::ProcessCpuClock()
 			_scanlineCounter = -1;
 			_ntFetchCounter = 0;
 			_ntReadCounter = 0;
-			_oamAddr = 0;
 		}
 	}
 }
@@ -479,8 +491,6 @@ void Rainbow::ProcessSpriteEval()
 	int scanline = _scanlineCounter;
 	int height = (_largeSprites ? 16 : 8);
 
-	memset(_oamMappings, 0, sizeof(_oamMappings));
-
 	for(int i = 0; i < 64; i++) {
 		uint8_t y = _oamPosY[i];
 		if(scanline >= y && scanline < y + height) {
@@ -592,7 +602,7 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 			return DebugReadRam(addr);
 	}
 
-	if(addr >= 0x4280 && addr < 0x4800) {
+	if(addr >= 0x4280 && addr < 0x4781) {
 		//Built-in OAM functions
 		if(addr >= 0x4282) {
 			_oamCodeLocked = false;
@@ -1088,7 +1098,7 @@ void Rainbow::Serialize(Serializer& s)
 	SV(_oamExtUpdatePage);
 	SV(_oamSlowUpdatePage);
 	SV(_oamSpriteLimit);
-	SVArray(_oamCode, 0x506);
+	SVArray(_oamCode, 0x501);
 	SV(_oamCodeLocked);
 
 	SV(_espEnabled);

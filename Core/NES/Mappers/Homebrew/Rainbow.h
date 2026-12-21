@@ -110,7 +110,7 @@ private:
 
 	uint8_t _oamExtUpdatePage = 0;
 	uint8_t _oamSlowUpdatePage = 0;
-	uint8_t _oamCode[0x506] = {};
+	uint8_t _oamCode[0x501] = {};
 	bool _oamCodeLocked = false;
 
 	bool _espEnabled = false;
@@ -164,6 +164,7 @@ public:
 
 	void WriteRam(uint16_t addr, uint8_t value) override;
 	uint8_t ReadRam(uint16_t addr) override;
+	uint8_t PeekRam(uint16_t addr) override;
 
 	void ProcessCpuClock() override;
 

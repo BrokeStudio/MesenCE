@@ -1,7 +1,7 @@
 #include "pch.h"
 #include "NES/Mappers/Homebrew/Rainbow.h"
 #include "NES/Mappers/Homebrew/RainbowAudio.h"
-#include "NES/Mappers/Homebrew/RainbowAudio.h"
+#include "NES/Mappers/Homebrew/RainbowESP.h"
 #include "NES/Mappers/Homebrew/FlashS29.h"
 #include "NES/NesConsole.h"
 #include "NES/NesCpu.h"
@@ -11,6 +11,7 @@
 #include "Utilities/BitUtilities.h"
 #include "Utilities/HexUtilities.h"
 #include "Utilities/Patches/IpsPatcher.h"
+#include "Utilities/FolderUtilities.h"
 
 #define MAPPER_VERSION 0x21
 
@@ -30,6 +31,13 @@ void Rainbow::InitMapper()
 	_orgPrgRom = vector<uint8_t>(_prgRom, _prgRom + _prgSize);
 	_orgChrRom = vector<uint8_t>(_chrRom, _chrRom + _chrRomSize);
 	ApplySaveData();
+}
+
+void Rainbow::InitMapper(RomData& romData)
+{
+	string romname = romData.Info.Path + FolderUtilities::GetFilename(romData.Info.Filename, false);
+	_esp.reset(new RainbowEsp(_emu, romname));
+	EspClearMessageReceived();
 }
 
 void Rainbow::ApplySaveData()
@@ -276,6 +284,8 @@ void Rainbow::UpdateState()
 
 void Rainbow::ProcessCpuClock()
 {
+	EspCheckNewMessage();
+
 	BaseProcessCpuClock();
 
 	if(_slIrqPending) {
@@ -472,7 +482,8 @@ uint8_t Rainbow::ReadChr(uint32_t fetchAddr, uint16_t ppuAddr)
 
 void Rainbow::UpdateIrqStatus()
 {
-	bool active = (_cpuIrqEnabled && _cpuIrqPending) || (_slIrqEnabled && _slIrqPending);
+	_wifiIrqPending = _wifiIrqEnabled && _dataReceived;
+	bool active = (_cpuIrqEnabled && _cpuIrqPending) || (_slIrqEnabled && _slIrqPending) || _wifiIrqPending;
 	if(active) {
 		_console->GetCpu()->SetIrqSource(IRQSource::External);
 	} else {
@@ -566,7 +577,7 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 		case 0x4160: return MAPPER_VERSION;
 		case 0x4161:
 			return
-				(uint8_t)_wifiIrqPending |
+				uint8_t(_wifiIrqEnabled && _dataReceived) |
 				(uint8_t(_cpuIrqEnabled && _cpuIrqPending) << 6) |
 				(uint8_t(_slIrqEnabled && _slIrqPending) << 7);
 
@@ -574,7 +585,12 @@ uint8_t Rainbow::ReadRegister(uint16_t addr)
 		case 0x4282: GenerateExtUpdate(); break;
 
 		case 0x4190: return (uint8_t)_espEnabled | ((uint8_t)_wifiIrqEnabled << 1);
-		case 0x4191: return ((uint8_t)_dataReady << 6) | ((uint8_t)_dataReceived << 7);
+		case 0x4191:
+		{
+			_dataReceived = _dataReceived ? 1 : 0;
+			_dataReady = _esp->getDataReadyIO() ? 1 : 0;
+			return ((uint8_t)_dataReady << 6) | ((uint8_t)_dataReceived << 7);
+		}
 		case 0x4192: return (uint8_t)_dataSent << 7;
 
 		case 0xFFFA:
@@ -725,10 +741,40 @@ void Rainbow::WriteRegister(uint16_t addr, uint8_t value)
 		case 0x4190:
 			_espEnabled = value & 0x01;
 			_wifiIrqEnabled = value & 0x02;
+
+			if(!_espEnabled) {
+				_dataReceived = false;
+				_dataSent = true;
+			}
+
+			UpdateIrqStatus();
+
 			break;
 
-		case 0x4191: _dataReceived = false; break;
-		case 0x4192: _dataSent = false; break;
+		case 0x4191:
+		{
+			if(_espEnabled) EspClearMessageReceived();
+			else MessageManager::Log("[Rainbow] warning: $4190.0 is not set.");
+			break;
+			//  _dataReceived = false; break;
+		}
+		case 0x4192:
+		{
+			if(_espEnabled) {
+				_dataSent = false;
+				uint8_t message_length = _mapperRam[0x1800 + (_sendSrcAddr << 8)];
+				if(message_length == 0) break;
+				_esp->rx(message_length);
+				for(uint8_t i = 0; i < message_length; i++) {
+					_esp->rx(_mapperRam[0x1800 + (_sendSrcAddr << 8) + 1 + i]);
+				}
+				_dataSent = true;
+			}
+			//else FCEU_printf("RAINBOW warning: $4190.0 is not set\n");
+			else MessageManager::Log("[Rainbow] warning: $4190.0 is not set.");
+			break;
+			// _dataSent = false; break;
+		}
 		case 0x4193: _recvDstAddr = value & 0x07; break;
 		case 0x4194: _sendSrcAddr = value & 0x07; break;
 
@@ -1117,6 +1163,26 @@ void Rainbow::Serialize(Serializer& s)
 	SV(_chrFlash);
 
 	SV(_audio);
+	SV(_esp);
 
 	SerializeRomDiff(s, _orgPrgRom, &_orgChrRom);
+}
+
+void Rainbow::EspCheckNewMessage()
+{
+	// get new message if needed
+	if(_espEnabled && _esp->getDataReadyIO() && _dataReceived == false) {
+		uint8_t message_length = _esp->tx();
+		_mapperRam[0x1800 + (_recvDstAddr << 8)] = message_length;
+		for(uint8_t i = 0; i < message_length; i++) {
+			_mapperRam[0x1800 + (_recvDstAddr << 8) + 1 + i] = _esp->tx();
+		}
+		_dataReceived = true;
+		UpdateIrqStatus();
+	}
+}
+
+void Rainbow::EspClearMessageReceived()
+{
+	_dataReceived = false;
 }

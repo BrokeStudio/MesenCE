@@ -2,6 +2,7 @@
 #include "pch.h"
 #include "NES/BaseMapper.h"
 #include "NES/Debugger/IExtModeMapperDebug.h"
+#include "NES/Mappers/Homebrew/RainbowESP.h"
 
 class RainbowAudio;
 class FlashS29;
@@ -113,10 +114,11 @@ private:
 	uint8_t _oamCode[0x501] = {};
 	bool _oamCodeLocked = false;
 
+	unique_ptr<RainbowEsp> _esp;
 	bool _espEnabled = false;
 	bool _wifiIrqEnabled = false;
 	bool _wifiIrqPending = false;
-	bool _dataSent = false;
+	bool _dataSent = true;
 	bool _dataReceived = false;
 	bool _dataReady = false;
 	uint8_t _sendSrcAddr = 0;
@@ -152,6 +154,7 @@ protected:
 	bool EnableCustomVramRead() override { return true; }
 
 	void InitMapper() override;
+	void InitMapper(RomData& romData) override;
 	void SaveBattery() override;
 	void Reset(bool softReset) override;
 	void OnAfterResetPowerOn() override;
@@ -183,4 +186,8 @@ public:
 	ExtModeConfig GetExModeConfig() override;
 
 	void Serialize(Serializer& s) override;
+
+	void EspCheckNewMessage();
+	bool EspMessageReceived();
+	void EspClearMessageReceived();
 };

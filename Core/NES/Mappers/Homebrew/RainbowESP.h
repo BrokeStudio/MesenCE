@@ -476,7 +476,10 @@ private:
 
 	deque<uint8_t> rx_buffer;
 	deque<uint8_t> tx_buffer;
+	static constexpr size_t TX_BUF_SIZE = 8;
+	static constexpr size_t RX_BUF_SIZE = 8;
 	deque<deque<uint8_t>> tx_messages;
+	void pushTxMessage(deque<uint8_t> message);
 
 	bool isEspFlashFilePresent = false;
 	bool isSdCardFilePresent = false;
@@ -594,7 +597,7 @@ protected:
 				for(uint32_t i = 0; i < txMessageCount; i++) {
 					vector<uint8_t> msg;
 					SVVectorI(msg);
-					tx_messages.emplace_back(msg.begin(), msg.end());
+					pushTxMessage(deque<uint8_t>(msg.begin(), msg.end()));
 				}
 			}
 		}

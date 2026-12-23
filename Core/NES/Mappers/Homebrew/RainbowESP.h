@@ -515,8 +515,8 @@ private:
 	sockaddr server_addr;
 
 	int tcp_socket = -1;
-	struct SecureConnection;
-	std::unique_ptr<SecureConnection> secureConnection;
+	struct SecureTcpConnection;
+	std::unique_ptr<SecureTcpConnection> secureTcpConnection;
 
 	bool msg_first_byte = true;
 	uint16_t msg_length = 0;
@@ -542,7 +542,7 @@ protected:
 
 		if(!s.IsSaving()) {
 			// A TLS session cannot be restored or reused across a state load.
-			if(secureConnection || active_protocol == server_protocol_t::TCP_SECURED) closeConnection();
+			if(secureTcpConnection || active_protocol == server_protocol_t::TCP_SECURED) closeConnection();
 			cancelDownload();
 			cancelPing();
 			ping_status = ping_result_status_t::IDLE;
